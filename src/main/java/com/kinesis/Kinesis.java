@@ -32,6 +32,61 @@ public class Kinesis implements ModInitializer {
     private static final List<Zone> ZONES = new ArrayList<>();
     private static final Random RANDOM = new Random();
 
+    private static final List<Anim> ANIMS = new ArrayList<>();
+
+    private interface Frame { void draw(int tick); }
+
+    private static class Anim {
+        final Frame frame; final int life; int age;
+        Anim(int life, Frame frame) { this.life = life; this.frame = frame; }
+    }
+
+    private static SimpleParticleType particle(String name) {
+        var type = BuiltInRegistries.PARTICLE_TYPE.getValue(Identifier.withDefaultNamespace(element(name)[1]));
+        return type instanceof SimpleParticleType s ? s : ParticleTypes.CRIT;
+    }
+
+    private static void dot(ServerLevel level, SimpleParticleType type, Vec3 at, int count) {
+        level.sendParticles(type, at.x, at.y, at.z, count, 0.05, 0.05, 0.05, 0.01);
+    }
+
+    private static void ring(ServerLevel level, SimpleParticleType type, Vec3 center, double radius, double turn) {
+        for (int i = 0; i < 32; i++) {
+            double a = turn + i * Math.PI / 16;
+            dot(level, type, center.add(Math.cos(a) * radius, 0, Math.sin(a) * radius), 1);
+        }
+    }
+
+    // Draws the moving part of each attack
+    private static void animate(ServerLevel level, ServerPlayer p, String el, String move) {
+        SimpleParticleType type = particle(el);
+        Vec3 look = p.getLookAngle();
+        Vec3 eye = p.getEyePosition().add(0, -0.3, 0);
+        Vec3 ahead = p.position().add(look.x * 6, 0.2, look.z * 6);
+        ANIMS.add(new Anim(10, t -> ring(level, type, p.position().add(0, t * 0.2, 0), 1, t * 0.4)));
+        if (move.equals("beam")) {
+            Vec3 side = look.cross(new Vec3(0, 1, 0)).normalize();
+            Vec3 up = side.cross(look).normalize();
+            ANIMS.add(new Anim(10, t -> {
+                double end = Math.min(20, (t + 1) * 4);
+                for (double d = 1; d <= end; d += 0.35) {
+                    Vec3 core = eye.add(look.scale(d));
+                    double a = d * 2 + t;
+                    dot(level, type, core, 2);
+                    dot(level, type, core.add(side.scale(Math.cos(a) * 0.5)).add(up.scale(Math.sin(a) * 0.5)), 1);
+                }
+            }));
+        } else if (move.equals("blast")) {
+            Vec3 path = ahead.subtract(eye);
+            ANIMS.add(new Anim(16, t -> {
+                if (t < 6) dot(level, type, eye.add(path.scale((t + 1) / 6.0)), 25);
+                else ring(level, type, ahead, (t - 5) * 0.5, 0);
+            }));
+        } else if (move.equals("dash")) {
+            ANIMS.add(new Anim(12, t -> dot(level, type, p.position().add(0, 1, 0), 20)));
+        }
+    }
+
     private static class Zone {
         ServerLevel level; ServerPlayer owner; Vec3 pos; String element; boolean follow; double radius; int ticks;
         Zone(ServerPlayer o, ServerLevel l, Vec3 p, String e, boolean f, double r, int t) {
@@ -72,8 +127,21 @@ public class Kinesis implements ModInitializer {
                     return 1;
                 })))));
 
+        ServerTickEvents.END_SERVER_TICK.register(server -> ANIMS.removeIf(a -> {
+            a.frame.draw(a.age);
+            return ++a.age >= a.life;
+        }));
+
         ServerTickEvents.END_SERVER_TICK.register(server -> ZONES.removeIf(z -> {
             if (z.follow) z.pos = z.owner.position();
+            if (z.ticks % 2 == 0) {
+                SimpleParticleType type = particle(z.element);
+                for (int h = 0; h < 3; h++)
+                    ring(z.level, type, z.pos.add(0, 0.2 + h * 0.8, 0), z.radius, (h % 2 == 0 ? 1 : -1) * z.ticks * 0.15);
+                for (int i = 0; i < 6; i++)
+                    dot(z.level, type, z.pos.add((RANDOM.nextDouble() - 0.5) * z.radius * 2, RANDOM.nextDouble() * 4,
+                        (RANDOM.nextDouble() - 0.5) * z.radius * 2), 1);
+            }
             if (z.ticks % 10 == 0) hit(z.level, z.owner, z.pos, z.radius, z.element, 2, z.follow);
             return --z.ticks <= 0;
         }));
@@ -117,6 +185,7 @@ public class Kinesis implements ModInitializer {
         String el = c[0];
         Vec3 look = p.getLookAngle();
         Vec3 ahead = p.position().add(look.x * 6, 0, look.z * 6);
+        animate(level, p, el, c[1]);
         switch (c[1]) {
             case "blast" -> hit(level, p, ahead, 4, el, 8, true);
             case "beam" -> { for (int i = 2; i <= 20; i += 2) hit(level, p, p.position().add(look.scale(i)), 1.2, el, 6, false); }
