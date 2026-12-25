@@ -107,8 +107,10 @@ public class Kinesis implements ModInitializer {
             }
             if (repel || el[2].equals("push")) {
                 Vec3 away = t.position().subtract(owner.position()).normalize();
-                t.setDeltaMovement(away.x, 0.4, away.z);
-                t.hurtMarked = true;
+              t.setDeltaMovement(away.x, 0.4, away.z);
+}
+              
+}
             }
         }
     }
@@ -129,6 +131,19 @@ public class Kinesis implements ModInitializer {
             case "storm" -> ZONES.add(new Zone(p, level, ahead, el, false, 7, 100));
             case "trap" -> ZONES.add(new Zone(p, level, p.position(), el, false, 2, 400));
             case "dash" -> {
+                p.setDeltaMovement(look.x * 2, 0.5, look.z * 2);
+                p.connection.send(new net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket(p));
+                hit(level, p, p.position(), 3, el, 4, true);
+            }
+            case "summon" -> {
+                Entity golem = BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.withDefaultNamespace("iron_golem"))
+                    .spawn(level, p.blockPosition().relative(p.getDirection(), 3), EntitySpawnReason.COMMAND);
+                if (golem != null) golem.setCustomName(Component.literal(el + " guardian"));
+            }
+        }
+    }
+}
+  
                 p.setDeltaMovement(look.x * 2, 0.5, look.z * 2);
                 p.hurtMarked = true;
                 hit(level, p, p.position(), 3, el, 4, true);
